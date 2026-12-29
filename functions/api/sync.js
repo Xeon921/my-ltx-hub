@@ -1,15 +1,16 @@
 // POST /api/sync  -> 触发 GitHub Actions 更新工作流
-const REPO = 'DowenAI/jasna-ltx-site';
+const DEFAULT_REPO = 'Xeon921/my-ltx-hub';
 const WF = 'sync.yml';
 
 export async function onRequestPost({ env }) {
   const token = env.GITHUB_TOKEN;
+  const repo = env.GITHUB_REPO || DEFAULT_REPO;
   if (!token) {
     return json({ ok: false, error: '服务器未配置 GITHUB_TOKEN' }, 500);
   }
   try {
     const r = await fetch(
-      `https://api.github.com/repos/${REPO}/actions/workflows/${WF}/dispatches`,
+      `https://api.github.com/repos/${repo}/actions/workflows/${WF}/dispatches`,
       {
         method: 'POST',
         headers: {
@@ -21,7 +22,7 @@ export async function onRequestPost({ env }) {
         body: JSON.stringify({ ref: 'main' }),
       }
     );
-    if (r.status === 204) return json({ ok: true, msg: '更新已触发' });
+    if (r.status === 204 || r.status === 200) return json({ ok: true, msg: '更新已触发' });
     const txt = await r.text();
     return json({ ok: false, error: `GitHub ${r.status}: ${txt.slice(0, 120)}` }, 502);
   } catch (e) {
