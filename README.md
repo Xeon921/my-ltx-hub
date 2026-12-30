@@ -2,6 +2,51 @@
 
 本工程是针对 `Jasna-LTX 资源库` 的 1:1 完整技术复刻，具备**零维护、全自动定时同步、纯前端极速响应、暗黑设计系统与下载器直接联动**的能力。
 
+> 主站：<https://ltx.ltxrl.de/>（备用：<https://msinc-ltx-hub.pages.dev/>）
+
+---
+
+## 数据来源与同步管线
+
+本站目标是**功能与界面元素 1:1 复刻原站**，资源目录不要求与原站逐条一致，而是通过我们自己的多渠道**只采集有真实下载链接的 LTX 资源并不断丰富**：原站当前元数据快照提供高质量基础数据，再结合 xiaoma 镜像、liqman 每日 CSV、GitHub 镜像、sukebei LTX 磁力与按日领取的原站链接等自有渠道，当前 `data/movies.json` 保留 **11,786 条全部带真实链接**的作品并会继续增长。新条目必须带有效下载链接才会入库，按资源文件指纹（ed2k 的 size+md4、magnet 的 btih）去重；没有链接的条目不进入目录。番号按零填充规范化去重（如 `JUR-081` = `JUR-81`）。
+
+| 来源 | 用途 | 方式 |
+| --- | --- | --- |
+| `ltxlib.dpdns.org`（原站；普通 Chrome 通过 Turnstile 后读取加密 API） | 高质量**元数据基准**（标题/中文标题/演员/题材/封面/截图/字幕/评分/`pending`/`resources` 等）与额外的真实链接领取渠道 | `/api/items/query` 分页快照作为元数据来源；只保留已取得真实链接的作品，原站真实下载链接通过 `/api/resources/claim` 领取（访客每日额度 60/IP）补充到目录 |
+| [liqman/ltx-catalogue](https://github.com/liqman/ltx-catalogue) | 每日 LTX 全量目录快照（主数据源） | 拉取 `data/ltx_catalogue.csv`，增量合并、链接按指纹去重 |
+| [ixjx/my-ltx-hub](https://github.com/ixjx/my-ltx-hub)、[DowenAI/jasna-ltx-site](https://github.com/DowenAI/jasna-ltx-site)、[jiangfenggang/my-ltx-site](https://github.com/jiangfenggang/my-ltx-site) | 镜像目录（补齐缺失字段/新增链接） | 拉取各自 `data/movies.json`，只补空白字段，新增资源去重 |
+| [pcshmily/my-ltx-site](https://github.com/pcshmily/my-ltx-site)、[qun950303/jasna-ltx](https://github.com/qun950303/jasna-ltx)、[LargeFace/jasna-ltx](https://github.com/LargeFace/jasna-ltx)、[silent1214/jasna-ltx-mirror](https://github.com/silent1214/jasna-ltx-mirror)、[qw7843805/my-ltx-hub](https://github.com/qw7843805/my-ltx-hub) | 扩展镜像渠道（补齐标题/演员/片商/日期/封面/评分等空白字段；只新增带链接作品） | 拉取各自 `data/movies.json`，仅填空白字段，按 ed2k/magnet 指纹与番号去重 |
+| [xiaoma404/my-ltx-hub](https://github.com/xiaoma404/my-ltx-hub) | 完整目录镜像（补充元数据与带链接作品） | 拉取 `data/movies.json`，补齐既有作品空白字段；只新增带真实链接的作品（无链接条目不收录），题材标签映射回官方 `cX=Y` 分类代码，番号按零填充规范化去重 |
+| `sukebei.nyaa.si`（仅标题含 LTX 的发布） | 给缺链作品补 LTX 磁力链接；新增所有发现的 LTX 作品（不要求原站收录） | `scripts/sync_nyaa_ltx.py`：多排序 + 番号前缀搜索发现 LTX 种子，按 btih 与规范化番号去重；缺链作品自动补磁力链；新番号优先查原站 SSR 取元数据，原站没有时用种子标题建简化条目（后续由 JavDB 等补齐）；发现结果缓存于 `data/nyaa-ltx-cache.json`。本地可经系统代理运行：`LTX_PROXY=http://127.0.0.1:7897 python scripts/sync_nyaa_ltx.py` |
+| [xiemoxiaoshaso-arch/ltx-data](https://github.com/xiemoxiaoshaso-arch/ltx-data) | 原站加密接口目录快照（头像、题材词典等） | 拉取 `data/catalog.json` 补充元数据 |
+| `javdb.com` / `javdb570.com` | 补全既有作品的标题、中文标题、日期、片商、导演、演员、封面、题材、评分 | 详情页 `/v/<vid>` 与搜索 `/search?q=<code>`，仅精确番号匹配、仅填空白字段、限速缓存 |
+| `www.subtitlecat.com` | 补全中文字幕下载链接 | 搜索页 + 字幕页，完整番号匹配且仅接受 zh-CN / zh-TW / chs |
+| `cf.javfree.me` | 补全长截图 | 探测 `HLIC/<CODE>-demosaic.jpeg`，经 `/api/img` 代理 |
+| MGS / Knights / MAX-A / S1 / Up-timely | 补全官方无水印封面 | 官方页面与 CDN 探测，写入封面映射 |
+
+同步任务由 `.github/workflows/sync.yml` 每 6 小时执行一次；sukebei LTX 补链、JavDB 与字幕/截图回填均按时间预算限量运行，失败不会阻断主数据同步。
+
+---
+
+## 🧩 原版前端 / SSR / 加密 API
+
+主站 `/` 已切换到原站编译前端资源（`assets/`，入口 `index-kJDor26k.js`），并提供与原站一致的 SSR 路由：
+
+- `/`：首页 SSR（`functions/[[path]].js` + `functions/_lib/ssr.js`），首屏带 `__LTX_INIT__` 初始化数据，前端挂载后继续通过 API 交互；
+- `/movie/<CODE>`：详情页 SSR（不存在返回 404）；
+- `/playlist`：片单广场 SSR；`/sitemap.xml` 动态站点地图；`/robots.txt`。
+- `/api/crypto/session`：ECDH P-256 握手；其余带 `X-LTX-Session` / `X-LTX-Request` 的 `/api/*` 请求由 `functions/_lib/orig_api.js` 处理，使用 HKDF-SHA256 → AES-256-GCM 加密响应（`ltx-api-response-v1`）。评论、反馈、投稿等写入 `LTX_KV`。
+- **下载链接协议**：与原站一致，`/api/items*`（query/batch）返回的条目 `link` 恒为空字符串，客户端按 `linkId`/`linkName` 懒加载；真实链接仅通过 `/api/resources/claim` 返回（无链接条目 `hasLink:false`，不会显示复制/下载按钮）。
+- **每日领取额度**：与原站一致，`/api/resources/claim` 对每个 IP 每日限领 60 部（同一作品当天重复领取不重复计数），返回 `quota` / `newlyClaimed` / `releaseToken`；超额返回 429 `dailyQuotaExceeded`。`/api/auth/me` 返回当前 `resourceQuota`（每日 0 点重置）。`/api/resources/release` 校验 5 分钟有效的签名 `releaseToken` 并退还对应番号的当日额度（无效凭证 403 `invalidToken`，参数缺失 400 `invalidRelease`）。
+- **链接异常反馈**：`/api/feedback`（`reason=bad_link`）记录各链接的异常反馈并按客户端去重（重复 409）；`/api/feedback/link-status?code=<CODE>&client=<ID>` 返回 `counts` 与当前客户端 `reported`；`/api/feedback/link-cancel` 取消反馈。`/api/status` 与 `/api/v2/*` 管理接口和原站一样需要 `Authorization: Bearer <ADMIN_TOKEN>`（未配置或凭证错误时返回 401）。
+- **片单（`/api/lists*`）**：完整匿名编辑密钥（`editKey`）模型，KV 存储。支持创建、更新、增删作品、删除、点赞；查询 `scope=public|mine|saved`，`mine` 支持 `X-LTX-Edit-Keys` 及登录账号（`authorUid`）两种归属识别，并支持 `code` 探针（`probe`）。公开片单同步合并进 `/playlist` SSR。
+- **账号与云同步（`/api/auth/*`、`/api/me/*`）**：KV 用户记录 + HMAC 签名 HttpOnly Cookie（`ltx_u`）+ 服务端会话表（`usess:<uid>:<sid>`），PBKDF2-SHA256 密码哈希。支持注册、登录、登出、签到（+2 贡献值，连续 7/30 天加成）、昵称、修改密码、重置密码、会话吊销、恢复码（26 位，`sync-code/rotate`、`recover`）、绑定邮箱、`/api/auth/me`。云同步按 `kind+key` 存储带游标（`cursor`）的增量集合，支持 `/api/me/state?since=N`、`/api/me/sync`（含冲突时回传服务端权威行）与 `/api/me/migrate`（`merge`/`replace` 全量迁移）。注册/绑定邮箱按原前端域名白名单校验（禁用 `+` 别名）。
+- **加密响应格式**：`/api/items*` 与 `/api/lists*` 支持 `X-LTX-Accept-Format: bin-v2` 二进制密文（`application/vnd.ltx.encrypted+bin`，≥1KB 时 gzip）；其余接口返回 v1 JSON 密文（`application/vnd.ltx.encrypted+json`）。登录/注册/恢复等接口通过密文响应同时下发 `Set-Cookie`。
+- 普通（未带会话头）的 `/api/*` 请求由 `functions/api/[[path]].js` 路由到 `functions/_lib/legacy_api.js`，保证旧版前端继续可用。
+- 运行时目录 `data/catalog.json` 由 `scripts/build_catalog.py` 在每次同步工作流中自动重建，字段与前端原始协议保持一致（`actorTotals` / `genreTotals` / `updated_at` 毫秒时间戳等）。
+
+原自建前端仍保留为翻译/备用页：`/v2`（即 `v2.html`）保留 Google 翻译按钮；原 `/playlist` 的旧版页面位于 `/v2playlist`。中文标题（`title_zh`）同时由原版前端按语言设置自动展示。
+
 ---
 
 ## 🌟 核心功能特性
@@ -18,8 +63,8 @@
    - 批量导出面板（一键复制全部链接、统计累计下载总容量）。
    - 直连 **Aria2 RPC**、**115 云下载**。
 4. **全自动云端同步（无需手动干预）**：
-   - 内置 `scripts/sync.js` 同步引擎，自动比对源头最新发布的 LTX 压制种子。
-   - 内置 `.github/workflows/sync.yml`，在 GitHub Actions 云端**每 6 小时自动巡检一次**，发现新资源自动入库并触发 Cloudflare 自动部署。
+   - 主数据来自 LTX 每日全量快照，多镜像补充元数据，JavDB / SubtitleCat / JavFree 按预算补齐空白字段。
+   - 内置 `.github/workflows/sync.yml`，在 GitHub Actions 云端**每 6 小时自动巡检一次**，新资源去重入库后自动重建分片并触发 Cloudflare 部署。
 
 ---
 
@@ -33,7 +78,9 @@ jasna-ltx/
 ├── js/
 │   └── app.js                  # 极速搜索、过滤、排序与下载联动引擎
 ├── data/
-│   └── movies.json             # 核心数据库（包含资源详情、评分、字幕与时间戳）
+│   ├── movies.json             # 全量源数据（包含资源详情、评分、字幕与时间戳）
+│   ├── movies-manifest.json    # 前端加载清单（元数据 / 评分统计 / 分片索引）
+│   └── chunks/                 # 前端数据分片（000.json … 每块 600 条）
 ├── scripts/
 │   └── sync.js                 # 全自动数据更新同步引擎
 ├── .github/
@@ -77,3 +124,98 @@ jasna-ltx/
 - 位于 `.github/workflows/sync.yml` 的 GitHub 定时机器人会在云端每 6 小时自动运行 `sync.js`。
 - 一旦检测到有新片发布，机器人会自动更新数据并提交到你的 GitHub。
 - Cloudflare 会在 10 秒内自动检测到 GitHub 变动，完成新资源的自动上线发布！
+
+---
+
+## 📚 扩展数据来源
+
+2026-12-27 在原有数据基础上，合并了以下公开的同类 Jasna-LTX 数据源（只补充作品元数据与 ed2k / 磁力链接索引，不托管任何文件）：
+
+| 来源 | 数据文件 | 规模 | 本次补充 |
+| --- | --- | --- | --- |
+| [LargeFace/jasna-ltx](https://github.com/LargeFace/jasna-ltx)（原站 API 快照；`qun950303/jasna-ltx`、`silent1214/jasna-ltx-mirror` 是其子集） | `data/movies.json` | 10,945 部 | 新增 6,259 部；4,686 部重叠作品的确认状态与链接以「任一来源已确认即确认」合并（1,116 部转为已确认、1,000 部补上链接） |
+| [liqman/ltx-catalogue](https://github.com/liqman/ltx-catalogue)（MIT，每日全量快照，数据来自 ltxlib.dpdns.org） | `data/ltx_catalogue.csv` | 11,259 行 | 新增 471 部（该 CSV 不含分类/截图字段） |
+| [jiangfenggang/my-ltx-site](https://github.com/jiangfenggang/my-ltx-site)（同源复刻） | `data/movies.json` | 5,521 部 | 新增 42 部待确认条目 |
+
+合并后共 **12,299 部**（已确认 10,645 / 待确认 1,654）。合并脚本为 `scripts/merge_extra_sources.py`，各来源的 commit、统计与校验值见 `data/merge-report.json`。
+
+> 说明：以上来源均为第三方公开仓库，仅供个人研究；作品的版权、链接有效性及所在地区法律法规请自行核实，请勿公开传播或用于商业用途。
+
+## ⚡ 前端渐进加载（数据分片）
+
+- `data/movies.json` 仍是全量源数据（脚本与 RSS 使用）；页面不再直接拉它。
+- 页面首次只加载 `data/movies-manifest.json`（元数据 + 评分统计 + 演员/分类计数）和 `data/chunks/000.json`（前 600 条），立即渲染；其余 20 块在后台按顺序拉取，边到边合并并更新列表，全部完成后写入 IndexedDB 作为完整缓存。下次访问直接从 IndexedDB 秒开，只读 manifest 校验 `total` / `updated_at`。
+- 新增/更新作品后运行 `python scripts/gen_chunks.py` 重新生成 `data/movies-manifest.json` 与 `data/chunks/`；`.github/workflows/sync.yml` 的「生成前端数据分片」步骤会在每次同步后自动执行并随数据一起提交。
+- 改动后由 Cloudflare Pages 自动部署；已打开的页面刷新后生效（首次需重新完整加载一遍以写入新缓存）。
+
+## 📡 RSS 订阅（最新磁力）
+
+站点提供一个自动生成的 RSS：<https://ltx.ltxrl.de/rss.xml>
+
+- 内容：按入库时间倒序的最新 100 个**磁力（magnet）**作品，标题即 torrent 名（如 `[LTX无码破解] KV-154 ...`），`<link>` 与 `<enclosure>` 都是 magnet URI；ed2k / 无链接作品不进入 RSS。
+- 更新：`.github/workflows/rss.yml` 在每次「自动更新 Jasna-LTX 数据」成功后运行 `scripts/gen_rss.py` 重新生成并提交 `rss.xml`，也可手动 workflow_dispatch。
+- qBittorrent：在 RSS 订阅里添加上述 URL 即可浏览。若要新磁力出现时自动下载，在「RSS 下载器」新建规则：必须包含 = 你想追的女优/系列关键词（可用正则），启用规则并打开 RSS 自动下载。不要用 `.*` 全量匹配——每天会新增几十个几 GB 的任务。
+- 本地重新生成：`python scripts/gen_rss.py`（可设 `LTX_RSS_LIMIT` 控制条数）。
+
+## BitComet 磁力下载
+
+「设置 → 下载设置」新增 BitComet 方式：网页里的 **magnet（磁力）** 作品可直接交给本机运行的 BitComet 下载。
+
+- 前提：BitComet 已开启「远程下载 / Web 界面」（本机地址 `http://127.0.0.1:8080`），并知道用户名 / 密码。
+- 在网站「设置 → 下载设置」选 BitComet，填 Web UI 地址、用户名、密码（保存目录可留空，使用 BitComet 的默认下载目录），点「测试连接」通过后勾选「设为默认下载方式」。
+- 只有 magnet 链接会走 BitComet；ed2k 链接仍走 115 云下载（BitComet WebUI 不接受 ed2k）。下载记录里方式显示「BitComet」。
+- 已安装旧版油猴脚本的，请刷新页面后在「下载设置」里重新下载安装（脚本版本 v2.5）。
+
+## ⚡ 迅雷下载
+
+「设置 → 下载设置」新增「迅雷」方式：由本机安装的迅雷直接接管任务，支持 **ed2k** 和 **magnet** 两种链接。
+
+- 前提：Windows 已安装迅雷，且 `thunder://` 协议关联正常（本机：`D:\Program Files (x86)\Thunder Network\Thunder\Program\Thunder.exe`）。
+- 打开「设置 → 下载设置」选「迅雷」，勾选「设为默认下载方式」即可，不需要填地址或密码。
+- 点「添加到下载」会生成 `thunder://` 链接唤起迅雷；Chrome 第一次会询问「要打开 Thunder 吗？」，勾选「始终允许」后不再询问。
+- 选迅雷后 `ed2k` 和 `magnet` 都交给迅雷（不再固定走 115）；下载记录里的方式显示「迅雷」。
+- 需要油猴脚本 v2.4 及以上（当前 v2.5）；旧版脚本会提示重新安装。
+
+## 🛡️ 离线壳与原子缓存更新
+
+- `sw.js` 是 Service Worker 离线壳：安装时预缓存 `/` 与 `xd_plus.js/css`；页面导航网络优先（3 秒无响应回退缓存），断网时仍能打开页面并显示 IndexedDB 里上一次的完整数据。`/api/*`、`/data/*` 不经过 SW 缓存（数据由分片加载 + IndexedDB 自己管理）。
+- 缓存更新改为原子替换：manifest 的 `total` / `updated_at` 变新时，后台把 21 个分片全部下载并校验总数后才覆盖 IndexedDB 旧缓存，成功后才刷新页面；失败会提示并保留旧缓存，每 30 秒自动重试，不会再先删缓存。
+- 「发现」/详情面板（`xd_plus.js`）优先复用主应用已加载的 `window.__LTX_DATA`，不再额外下载 16.8MB 的 `data/movies.json`；只有等待 20 秒仍拿不到共享数据时才回退直连。
+
+
+## 💻 本地版（不走 Cloudflare，不用域名）
+
+不想经过 Cloudflare / 域名、想全部吃本机速度：一个只用 Python 标准库的 HTTP 服务把整个仓库直接挂在 `http://127.0.0.1:8787/`，数据、图片缓存全在本地，手动更新即可。
+
+### 启动 / 停止
+- 双击仓库根目录 **`启动本地版.cmd`**：自动打开 `http://127.0.0.1:8787/`（只监听本机 127.0.0.1，不暴露局域网，也不需要域名）。
+- 停止：关闭弹出的黑色窗口，或在该窗口按 `Ctrl+C`。
+- 换端口：`python local/server.py --port 8790`。需要 Python 3（本机已装 `C:\Program Files\Python314\python.exe`）与 Git。
+
+### 手动更新
+- 双击 **`更新本地数据.cmd`**：执行 `git pull --ff-only` 拉取 GitHub 最新数据（云端工作流平时自动提交到仓库的数据 / 分片 / RSS / manifest）。
+- 或点本地版页面右上角「更新」：走 `/api/sync`，同样执行 `git pull --ff-only`，成功后页面自动刷新。
+- 没有 Cloudflare 缓存延迟，拉完即生效；想手动改 `data/` 也可以直接改本地文件后刷新。
+
+### 本地缓存
+- 页面数据：manifest + 21 个分片全部从本地目录读取；完整数据还会存进浏览器 IndexedDB（下次秒开），断网也能开（Service Worker 离线壳 + 本地数据）。
+- 图片：`/api/img` 首次把图片下载到 **`local\cache\img\`**（在程序目录里，随仓库走、不占 C 盘；清浏览器 / 重启都不丢，永久保留，不会自动过期）。图片按页面实际使用的 w×h 存成 webp；来源优先直连，失败才走系统代理。
+- 一次缓存全部图片：启动本地版后双击 **`缓存全部封面.cmd`**，会把全部作品封面 + 女优头像（约 1.3 万张）一次性通过本地 `/api/img` 缓存进 `local\cache\img\`。它会跳过已经缓存的图片，可以随时中断、下次接着跑。需要连剧照（约 1 万张，体积更大）一起缓存：`python local\prefetch_images.py --kind cover,avatar,shot`。缓存目录已写入 `.gitignore`，不会提交进 Git。
+- 图片缓存位置可用 `python local/server.py --cache-dir D:\某个目录` 改到别的地方。
+- HTML / JS / CSS / RSS 都是本地文件，没有 CDN、没有 Worker、没有 Cloudflare 参与。
+
+### 与在线版的区别
+- 评论 / 提交 / 反馈 / 管理接口属于 Cloudflare KV 功能：本地版不提供（列表返回空或提示）；浏览、筛选、搜索、下载、`下载记录`、RSS 查看都可用。
+- 下载仍由本机的 115 / aria2 / qBittorrent / BitComet / 迅雷完成；油猴脚本 **v2.5** 已加入 `http://127.0.0.1/*` 和 `http://localhost/*` 的 `@match` / `@include`，第一次在本地版使用前请在「设置 → 下载设置」重新下载安装脚本或更新已装脚本。
+- 本地版只监听 `127.0.0.1`，同一局域网的其它设备访问不到（有意为之）。
+
+## 🧪 v2 新首页预览（复刻原站 2026-12）
+
+> 主站现已默认使用原版前端；`/v2` 作为带翻译按钮的备用/预览页保留。
+
+- 入口：<https://ltx.ltxrl.de/v2>（片单广场：<https://ltx.ltxrl.de/v2playlist.html>）；旧版首页 `/` 与下载设置、下载记录、想看、提交等完整功能继续保留。
+- 数据：2026-12-29 原站全量快照 14190 条与本站数据合并为 **15566 条（14011 已确认 / 1555 待确认，26 个分片，更新于 2026-12-29T00:26:43.137Z）**；保留本站已有的下载链接与独有数据，并沿用原站快照顺序与评分/评分人数。`/v2` 从 `movies-manifest.json` + 分片加载，不再只显示 SSR 的前 60 条；manifest/分片请求带 cache-bust，数据更新后要重跑 `_gen_v2.py` 以刷新 SSR 顶部总数。
+- 界面：原站顶栏（收藏/期待/片单/提交/更新日志/设置/语言/用户）、侧栏女优筛选、快捷栏（评分/热门/推荐/随机/筛选/多选）、收藏心形按钮；`v2playlist` 为原站片单广场（40 个片单）；**更新日志**弹窗为原站 3 个版本 20 条更新；**个人中心**弹窗提供 登录/注册/恢复码 三个 tab（镜像不接原站账号，按钮提示并给出原站链接，账号系统本身由原站 + Cloudflare Turnstile 提供）。
+- 设置（齿轮图标，`_gen_v2prefs.py` 生成、偏好存 `localStorage['v2.prefs']`）：主题（深色/浅色/系统）、封面（竖图/横图）、翻页方式（瀑布流/分页，60 条/页）、原标题、入库时间、详情链接、字幕标识、隐藏已下载/隐藏收藏、下载后移除收藏、精简 ed2k 文件名、纯封面（悬停前隐藏编号/徽标/操作按钮，保留评分）。各设置项已本地实测。
+- “添加下载”复用本站已有的 115 / aria2 / qBittorrent / BitComet / 迅雷方式；成功/失败会写入 `ltx.dlHistory` 下载记录。
+- 暂未做：DMM 封面（原站自身点击后也未生效，快照无 DMM 图源字段，DMM 直链当前返回 noimage）、真正接入原站登录/注册（Cloudflare Turnstile + 原站账号，镜像不保存密码）、提交资源（v2 暂指向旧版首页 `/`，旧版保留完整入口）、设置里的下载设置（跳到旧版 `/` 操作）；原站数据还在持续增长，后续需要再同步。
